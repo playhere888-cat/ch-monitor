@@ -16,8 +16,8 @@ import requests
 from bs4 import BeautifulSoup
 
 # ============ 設定 ============
-TG_TOKEN = os.environ["9031772015:AAFatYVFmbWQJ7GWBf1OBMIy2ni2WXXCt-I"]
-TG_CHAT_ID = os.environ["-5309881823"]
+TG_TOKEN = os.environ["TG_TOKEN"]
+TG_CHAT_ID = os.environ["TG_CHAT_ID"]
 LIST_URL = "https://www.chromehearts.com/new-arrivals/"  # 改成你要監控的列表頁
 BASE = "https://www.chromehearts.com"
 INTERVAL = 60                      # --loop 模式的秒數
