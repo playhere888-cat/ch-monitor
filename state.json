@@ -22,14 +22,5 @@
   "148310SLVXXX186",
   "162006CRYXXX271"
  ],
- "pending": {
-  "162006CRYXXX271": {
-   "sku": "162006CRYXXX271",
-   "name": "+22+ Eau de Parfum",
-   "price": "$500",
-   "img": "https://www.chromehearts.com/dw/image/v2/bfbv_prd/on/demandware.static/-/Sites-ch-master-catalog/default/dw7dab245f/img_products/hi-res/162006CRYXXX271_1.png?sw=800&sh=1000",
-   "url": "https://www.chromehearts.com/scents/22-eau-de-parfum/162006CRYXXX271.html",
-   "since": 1796014687.338562
-  }
- }
+ "pending": {}
 }
