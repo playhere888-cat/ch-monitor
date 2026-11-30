@@ -3,8 +3,12 @@
 
 環境變數: TG_TOKEN, TG_CHAT_ID
 依賴: requests, beautifulsoup4
+
+設計重點:
+- 「上新」只看商品列表有沒有出現新的 SKU，與地區、庫存狀態無關，一定會通知。
+- 庫存狀態只是附註: 可買 / 尚不可買 / 無法判定(地區限制，請手動切 US 確認)。
 """
-import html, json, os, re, sys, time
+import html, json, os, sys, time
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
 
@@ -31,6 +35,7 @@ HEADERS = {
 }
 # ==============================
 
+
 def esc(s):
     return html.escape(s or "", quote=False)
 
@@ -50,10 +55,17 @@ def tg_send(text, photo=None):
         print("sendMessage failed:", r.text[:200])
 
 
-def fetch(url):
-    r = requests.get(url, headers=HEADERS, timeout=25)
-    r.raise_for_status()
-    return BeautifulSoup(r.text, "html.parser")
+def fetch(url, retries=3):
+    last = None
+    for i in range(retries):
+        try:
+            r = requests.get(url, headers=HEADERS, timeout=25)
+            r.raise_for_status()
+            return BeautifulSoup(r.text, "html.parser")
+        except Exception as e:
+            last = e
+            time.sleep(2 * (i + 1))
+    raise last
 
 
 def parse_page(url):
@@ -78,7 +90,7 @@ def parse_page(url):
                 src = img.get("src") or img.get("data-src") or ""
                 it["img"] = urljoin(BASE, src)
         txt = a.get_text(" ", strip=True)
-        if re.fullmatch(r"\$[\d,]+(?:\.\d{2})?", txt):
+        if txt.startswith("$") and len(txt) < 14:
             it["price"] = txt
         elif txt and not it["name"]:
             it["name"] = txt
@@ -101,25 +113,40 @@ def parse_category(url):
 
 
 def check_stock(url):
-    """回傳 True=可購買。依頁面文字判斷。"""
+    """回傳 True=可購買 / False=不可買 / None=無法判定(地區限制等)。
+    地區提示 (not available in your country) 不會被當成「不可買」。"""
     soup = fetch(url)
     text = soup.get_text(" ", strip=True).lower()
-    bad = ("sold out", "out of stock", "not available", "coming soon", "notify me")
-    if any(b in text for b in bad):
+    geo = "not available in your country" in text
+    bad = [b for b in ("sold out", "out of stock", "coming soon", "notify me") if b in text]
+    has_bag = "add to bag" in text
+    print(f"stock {url.rsplit('/', 1)[-1]}: add_to_bag={has_bag} bad={bad} geo_msg={geo}")
+    if has_bag and not bad:
+        return True
+    if bad:
         return False
-    return "add to bag" in text
+    if geo:
+        return None          # 地區限制頁：看不到購買按鈕，不代表沒貨
+    return False
 
 
-def notify_new(it, buyable):
-    status = ("✅ <b>可購買 In stock</b>" if buyable else
-              "⏳ <b>尚不可買</b>：頁面已上線但無法購買，通常是庫存還沒放出，放貨後會再通知。\n"
-              "Not buyable yet. We'll ping you the moment it goes live.")
+def stock_line(status):
+    if status is True:
+        return "✅ <b>可購買 In stock</b>"
+    if status is None:
+        return ("🌐 <b>庫存無法自動判定</b>（地區限制）。\n"
+                "請開連結後把頁面底部國家切換成 US 確認是否可買。")
+    return ("⏳ <b>尚不可買</b>：頁面已上線但無法購買，通常是庫存還沒放出，放貨後會再通知。\n"
+            "Not buyable yet. We'll ping you the moment it goes live.")
+
+
+def notify_new(it, status):
     tg_send(
         f"🆕 <b>New Arrival 上新</b>\n\n"
         f"Item: {esc(it['name'])}\n"
         f"SKU: <code>{esc(it['sku'])}</code>\n"
         f"Price: {esc(it['price'] or 'N/A')}\n\n"
-        f"{status}\n\n"
+        f"{stock_line(status)}\n\n"
         f"<a href=\"{it['url']}\">開啟商品頁 Open</a>",
         it.get("img") or None)
 
@@ -128,7 +155,8 @@ def notify_live(it):
     tg_send(
         f"🔔 <b>庫存已放出 Now in stock!</b>\n\n"
         f"{esc(it['name'])}  {esc(it['price'])}\n\n"
-        f"<a href=\"{it['url']}\">立即前往 Buy now</a>",
+        f"<a href=\"{it['url']}\">立即前往 Buy now</a>\n"
+        f"（若顯示地區限制，請把頁面底部國家切換成 US）",
         it.get("img") or None)
 
 
@@ -139,6 +167,7 @@ def load_state():
         except Exception as e:
             print("state.json 壞了，重新建立基準:", e)
     return {"seen": [], "pending": {}}
+
 
 def main():
     st = load_state()
@@ -153,7 +182,7 @@ def main():
         print("列表解析為空：網站結構可能改了或被擋")
         sys.exit(1)
 
-    # 1) 新品
+    # 1) 新品：只要列表出現新 SKU 就通知，不受庫存/地區影響
     for sku, it in items.items():
         if sku in st["seen"]:
             continue
@@ -161,21 +190,21 @@ def main():
         if first_run:
             continue  # 第一次只建立基準，不洗版
         try:
-            buyable = check_stock(it["url"])
+            status = check_stock(it["url"])
         except Exception as e:
             print("stock check fail", sku, e)
-            buyable = False
-        notify_new(it, buyable)
-        if not buyable:
+            status = None
+        notify_new(it, status)
+        if status is False:
             st["pending"][sku] = {**it, "since": time.time()}
 
-    # 2) 追蹤已上新但未放貨的商品
+    # 2) 追蹤「已上新但確定不可買」的商品，放貨時再通知
     for sku, it in list(st["pending"].items()):
         if time.time() - it["since"] > PENDING_HOURS * 3600:
             del st["pending"][sku]
             continue
         try:
-            if check_stock(it["url"]):
+            if check_stock(it["url"]) is True:
                 notify_live(it)
                 del st["pending"][sku]
         except Exception as e:
