@@ -134,9 +134,11 @@ def notify_live(it):
 
 def load_state():
     if STATE_FILE.exists():
-        return json.loads(STATE_FILE.read_text())
+        try:
+            return json.loads(STATE_FILE.read_text())
+        except Exception as e:
+            print("state.json 壞了，重新建立基準:", e)
     return {"seen": [], "pending": {}}
-
 
 def main():
     st = load_state()
