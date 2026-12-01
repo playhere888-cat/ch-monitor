@@ -15,6 +15,7 @@ concurrency:
 jobs:
   run:
     runs-on: ubuntu-latest
+    timeout-minutes: 16
     steps:
       - uses: actions/checkout@v4
 
@@ -29,9 +30,14 @@ jobs:
         env:
           TG_TOKEN: ${{ secrets.TG_TOKEN }}
           TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+          # 連續掃描 13 分鐘、每 60 秒一輪；與下一次排程銜接，幾乎即時。
+          # 若 repo 是 Private 想省額度，把 RUN_SECONDS 改成 0（每 15 分鐘只掃一次）。
+          RUN_SECONDS: "780"
+          INTERVAL: "60"
         run: python ch_monitor_tg.py
 
       - name: Save state
+        if: always()
         run: |
           git config user.name "monitor-bot"
           git config user.email "bot@users.noreply.github.com"
